@@ -70,6 +70,7 @@ import { handlePickFastestModel } from "./tools/pickFastestModel.ts";
 import { memoryTools } from "./tools/memoryTools.ts";
 import { skillTools } from "./tools/skillTools.ts";
 import { mcpClientTools } from "./tools/mcpClientTools.ts";
+import { reflectionTools } from "./tools/reflectionTools.ts";
 import { agentSkillTools } from "./tools/agentSkillTools.ts";
 import { githubSkillTools } from "./tools/githubSkillTools.ts";
 import { skillRegistry } from "../../src/lib/skills/registry.ts";
@@ -111,6 +112,7 @@ const TOTAL_MCP_TOOL_COUNT = countUniqueMcpTools({
   memoryTools,
   skillTools,
   mcpClientTools,
+  reflectionTools,
   agentSkillTools,
   githubSkillTools,
   poolTools,
@@ -722,6 +724,7 @@ export function createMcpServer(): McpServer {
     ...Object.keys(memoryTools),
     ...Object.keys(skillTools),
     ...Object.keys(mcpClientTools),
+    ...Object.keys(reflectionTools),
     ...Object.keys(compressionTools),
     ...Object.keys(poolTools),
     ...pluginTools.map((t) => t.name),
@@ -1116,6 +1119,42 @@ export function createMcpServer(): McpServer {
 
   // ── MCP Client Tools ──────────────────────────
   Object.values(mcpClientTools).forEach(
+    (toolDef: {
+      name: string;
+      description: string;
+      scopes: readonly string[];
+      inputSchema: { parse: (input: unknown) => unknown };
+      handler: (parsedArgs: unknown, extra?: unknown) => Promise<unknown>;
+    }) => {
+      server.registerTool(
+        toolDef.name,
+        {
+          description: toolDef.description,
+          // @ts-ignore: dynamic zod access
+          inputSchema: toolDef.inputSchema,
+        },
+        withScopeEnforcement(
+          toolDef.name,
+          async (args, extra) => {
+            try {
+              const parsedArgs = toolDef.inputSchema.parse(args ?? {});
+              const result = await toolDef.handler(parsedArgs, extra);
+              return {
+                content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+              };
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+            }
+          },
+          toolDef.scopes
+        )
+      );
+    }
+  );
+
+  // ── Reflection Tools ──────────────────────────
+  Object.values(reflectionTools).forEach(
     (toolDef: {
       name: string;
       description: string;

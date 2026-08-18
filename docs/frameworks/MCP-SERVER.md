@@ -6,9 +6,9 @@ lastUpdated: 2026-08-08
 
 # OmniRoute MCP Server Documentation
 
-> Model Context Protocol server with 116 tools across routing, cache, compression, memory, skills, proxy, pool, Radar, MCP client, and context source operations.
+> Model Context Protocol server with 117 tools across routing, cache, compression, memory, skills, proxy, pool, Radar, MCP client, and context source operations.
 >
-> Source of truth: `open-sse/mcp-server/server.ts` computes **116 unique tools** with `countUniqueMcpTools()`: 44 canonical definitions (including the six CCR lifecycle tools, the agent-skills trio, and `omniroute_radar_catalog`), plus memory (3), skills (4), GitHub skills (3), pool (6), gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), MCP client (7), and two RTK-only compression tools.
+> Source of truth: `open-sse/mcp-server/server.ts` computes **117 unique tools** with `countUniqueMcpTools()`: 44 canonical definitions (including the six CCR lifecycle tools, the agent-skills trio, and `omniroute_radar_catalog`), plus memory (3), skills (4), GitHub skills (3), pool (6), gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), MCP client (7), reflection (1), and two RTK-only compression tools.
 
 ## Installation
 
@@ -228,6 +228,14 @@ Defined in `open-sse/mcp-server/tools/mcpClientTools.ts`. Backed by `src/lib/db/
 
 Live connections are per-process and do not survive a restart; the server registry (name, transport, command/url) persists in SQLite and must be reconnected after restart via `omniroute_mcp_client_connect`. stdio-transport connections spawn a child process — these tools ride on the existing `/api/mcp/*` LOCAL_ONLY route tier (Hard Rule #15), so remote callers need the same `manage`/`mcp:connect` scope bypass as every other MCP tool.
 
+## Reflection Tool (1)
+
+Defined in `open-sse/mcp-server/tools/reflectionTools.ts`. A bounded generate → critique → revise quality gate: answers with `model`, has `criticModel` (defaults to `model`) score the answer 0-10 against the question, and revises **once** with the original model only when the score is below `scoreThreshold` (default 7) and the critic actually flagged an issue. Not an open-ended agent loop — at most 3 completion calls total (draft, critique, optional revision).
+
+| Tool                | Scopes                | Description                                                         |
+| :------------------ | :-------------------- | :------------------------------------------------------------------ |
+| `omniroute_reflect` | `execute:completions` | Generate an answer, critique it, and revise once if below threshold |
+
 ## Agent Skill Catalog Tools (3)
 
 Defined in `open-sse/mcp-server/tools/agentSkillTools.ts`. Backed by `src/lib/agentSkills/catalog`. These tools expose the 42-entry Agent Skills documentation catalog to MCP clients and external agents. Scope: `read:catalog`.
@@ -242,7 +250,7 @@ See [AGENT-SKILLS.md](./AGENT-SKILLS.md) for the full catalog and how external a
 
 ## Related Frameworks (v3.8.0)
 
-The MCP tool inventory above (116 unique tools, computed by `countUniqueMcpTools()`) is intentionally
+The MCP tool inventory above (117 unique tools, computed by `countUniqueMcpTools()`) is intentionally
 scoped to runtime routing/cache/compression/memory/skills/proxy/context-source operations. Two adjacent
 frameworks ship alongside the MCP server in v3.8.0 and are documented separately:
 
@@ -387,7 +395,7 @@ MCP tool, prompt, and resource registries can compress descriptions at registrat
 
 Description compression shrinks each tool's metadata; **tool-cardinality reduction** goes one step further by reducing _how many_ tools are announced at all. Advertising fewer tools in the `tools/list` manifest cuts the per-request token cost the client's model pays for the tool catalog ("layer 5" compression). The implementation is a pure, stateless filter in `open-sse/mcp-server/toolCardinality.ts` (`reduceToolManifest`), wired into the registration loop in `createMcpServer()` (`open-sse/mcp-server/server.ts`).
 
-**Opt-in, off by default.** The filter only runs when at least one of two environment variables is set; with neither set, all 116 tools are announced unchanged.
+**Opt-in, off by default.** The filter only runs when at least one of two environment variables is set; with neither set, all 117 tools are announced unchanged.
 
 | Variable         | Mode                                                                                    |
 | :--------------- | :-------------------------------------------------------------------------------------- |
