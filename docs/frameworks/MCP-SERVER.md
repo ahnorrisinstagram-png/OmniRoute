@@ -6,9 +6,9 @@ lastUpdated: 2026-08-08
 
 # OmniRoute MCP Server Documentation
 
-> Model Context Protocol server with 109 tools across routing, cache, compression, memory, skills, proxy, pool, Radar, and context source operations.
+> Model Context Protocol server with 122 tools across routing, cache, compression, memory, skills, proxy, pool, Radar, MCP client, and context source operations.
 >
-> Source of truth: `open-sse/mcp-server/server.ts` computes **109 unique tools** with `countUniqueMcpTools()`: 44 canonical definitions (including the six CCR lifecycle tools, the agent-skills trio, and `omniroute_radar_catalog`), plus memory (3), skills (4), GitHub skills (3), pool (6), gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), and two RTK-only compression tools.
+> Source of truth: `open-sse/mcp-server/server.ts` computes **122 unique tools** with `countUniqueMcpTools()`: 44 canonical definitions (including the six CCR lifecycle tools, the agent-skills trio, and `omniroute_radar_catalog`), plus memory (3), skills (4), GitHub skills (3), pool (6), gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), MCP client (7), reflection (1), orchestrator (5), and two RTK-only compression tools.
 
 ## Installation
 
@@ -212,6 +212,44 @@ curl -X DELETE http://localhost:20128/api/settings/notion
 | `notion_get_database`        | `read:notion`  | Get database schema by ID                                      |
 | `notion_append_blocks`       | `write:notion` | Append children blocks to a parent block (max 100 per request) |
 
+## MCP Client Tools (7)
+
+Defined in `open-sse/mcp-server/tools/mcpClientTools.ts`. Backed by `src/lib/db/mcpClient.ts` (server registry, persisted in the `key_value` table under namespace `mcp_client`) and `src/lib/mcpClient/manager.ts` (live connections, in-memory per-process). These tools let OmniRoute act as an **MCP client** — connecting to and calling tools on external MCP servers — which is separate from the 109 upstream-facing tools above that expose OmniRoute's own capabilities as an MCP **server**.
+
+| Tool                                 | Scopes               | Description                                                                        |
+| :----------------------------------- | :------------------- | :--------------------------------------------------------------------------------- |
+| `omniroute_mcp_client_add_server`    | `write:mcp_client`   | Register an external MCP server (stdio command or Streamable HTTP url)             |
+| `omniroute_mcp_client_list_servers`  | `read:mcp_client`    | List registered external MCP servers and their live connection state               |
+| `omniroute_mcp_client_remove_server` | `write:mcp_client`   | Remove a registered external MCP server (disconnects it first if live)             |
+| `omniroute_mcp_client_connect`       | `write:mcp_client`   | Connect to a registered server and discover its tools (spawns a process for stdio) |
+| `omniroute_mcp_client_disconnect`    | `write:mcp_client`   | Disconnect a live external MCP server connection                                   |
+| `omniroute_mcp_client_list_tools`    | `read:mcp_client`    | List tools discovered from a connected external MCP server                         |
+| `omniroute_mcp_client_call_tool`     | `execute:mcp_client` | Call a tool exposed by a connected external MCP server                             |
+
+Live connections are per-process and do not survive a restart; the server registry (name, transport, command/url) persists in SQLite and must be reconnected after restart via `omniroute_mcp_client_connect`. stdio-transport connections spawn a child process — these tools ride on the existing `/api/mcp/*` LOCAL_ONLY route tier (Hard Rule #15), so remote callers need the same `manage`/`mcp:connect` scope bypass as every other MCP tool.
+
+## Reflection Tool (1)
+
+Defined in `open-sse/mcp-server/tools/reflectionTools.ts`. A bounded generate → critique → revise quality gate: answers with `model`, has `criticModel` (defaults to `model`) score the answer 0-10 against the question, and revises **once** with the original model only when the score is below `scoreThreshold` (default 7) and the critic actually flagged an issue. Not an open-ended agent loop — at most 3 completion calls total (draft, critique, optional revision).
+
+| Tool                | Scopes                | Description                                                         |
+| :------------------ | :-------------------- | :------------------------------------------------------------------ |
+| `omniroute_reflect` | `execute:completions` | Generate an answer, critique it, and revise once if below threshold |
+
+## Orchestrator Tools (5)
+
+Defined in `open-sse/mcp-server/tools/orchestratorTools.ts`. Backed by `src/lib/orchestrator/` (planner + executor) and `src/lib/db/orchestrator.ts` (`orchestrator_plans` / `orchestrator_plan_steps` tables, migration 155). A planner model decomposes a goal into an ordered list of steps — each a plain model completion, a skill call, or an external MCP client tool call — and the executor runs them in order, checkpointing status and output after every step.
+
+Plan creation and execution are **separate tool calls on purpose**: `omniroute_orchestrator_create_plan` never executes anything, so an operator or supervising agent can review the step list (including any skill/`mcp_tool` `actionRef`, which are real capability calls) before authorizing `omniroute_orchestrator_run`. The orchestrator grants no new capability of its own — every step still goes through its target's existing scope enforcement (skills through `skillExecutor`, MCP tools through `execute:mcp_client`); it only sequences and checkpoints calls that were already independently authorized. Re-running a partially-completed plan resumes from the first `pending` step and skips ones already `completed` — free crash recovery, no separate retry mechanism needed.
+
+| Tool                                 | Scopes               | Description                                                                        |
+| :----------------------------------- | :------------------- | :--------------------------------------------------------------------------------- |
+| `omniroute_orchestrator_create_plan` | `write:orchestrator` | Ask a model to decompose a goal into a step list and persist it (does not execute) |
+| `omniroute_orchestrator_run`         | `write:orchestrator` | Execute a plan's pending steps in order; stops at the first failure                |
+| `omniroute_orchestrator_get_plan`    | `read:orchestrator`  | Get a plan and its steps by id                                                     |
+| `omniroute_orchestrator_list_plans`  | `read:orchestrator`  | List recent plans, optionally filtered by API key                                  |
+| `omniroute_orchestrator_cancel_plan` | `write:orchestrator` | Cancel a plan; completed steps are left as-is, remaining steps do not run          |
+
 ## Agent Skill Catalog Tools (3)
 
 Defined in `open-sse/mcp-server/tools/agentSkillTools.ts`. Backed by `src/lib/agentSkills/catalog`. These tools expose the 42-entry Agent Skills documentation catalog to MCP clients and external agents. Scope: `read:catalog`.
@@ -226,7 +264,7 @@ See [AGENT-SKILLS.md](./AGENT-SKILLS.md) for the full catalog and how external a
 
 ## Related Frameworks (v3.8.0)
 
-The MCP tool inventory above (109 unique tools, computed by `countUniqueMcpTools()`) is intentionally
+The MCP tool inventory above (122 unique tools, computed by `countUniqueMcpTools()`) is intentionally
 scoped to runtime routing/cache/compression/memory/skills/proxy/context-source operations. Two adjacent
 frameworks ship alongside the MCP server in v3.8.0 and are documented separately:
 
@@ -304,6 +342,11 @@ MCP tools are authenticated through API key scopes. Scope enforcement is central
 | `write:skills`        | `skills_enable`                                                                                                   |
 | `execute:skills`      | `skills_execute`                                                                                                  |
 | `read:catalog`        | `agent_skills_list`, `agent_skills_get`, `agent_skills_coverage`                                                  |
+| `read:mcp_client`     | `mcp_client_list_servers`, `mcp_client_list_tools`                                                                |
+| `write:mcp_client`    | `mcp_client_add_server`, `mcp_client_remove_server`, `mcp_client_connect`, `mcp_client_disconnect`                |
+| `execute:mcp_client`  | `mcp_client_call_tool`                                                                                            |
+| `read:orchestrator`   | `orchestrator_get_plan`, `orchestrator_list_plans`                                                                |
+| `write:orchestrator`  | `orchestrator_create_plan`, `orchestrator_run`, `orchestrator_cancel_plan`                                        |
 
 Wildcard scopes are supported: `read:*` grants all read-scopes, `*` grants full access.
 
@@ -368,7 +411,7 @@ MCP tool, prompt, and resource registries can compress descriptions at registrat
 
 Description compression shrinks each tool's metadata; **tool-cardinality reduction** goes one step further by reducing _how many_ tools are announced at all. Advertising fewer tools in the `tools/list` manifest cuts the per-request token cost the client's model pays for the tool catalog ("layer 5" compression). The implementation is a pure, stateless filter in `open-sse/mcp-server/toolCardinality.ts` (`reduceToolManifest`), wired into the registration loop in `createMcpServer()` (`open-sse/mcp-server/server.ts`).
 
-**Opt-in, off by default.** The filter only runs when at least one of two environment variables is set; with neither set, all 109 tools are announced unchanged.
+**Opt-in, off by default.** The filter only runs when at least one of two environment variables is set; with neither set, all 122 tools are announced unchanged.
 
 | Variable         | Mode                                                                                    |
 | :--------------- | :-------------------------------------------------------------------------------------- |
