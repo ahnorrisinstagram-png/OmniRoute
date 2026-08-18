@@ -6,9 +6,9 @@ lastUpdated: 2026-08-08
 
 # OmniRoute MCP Server Documentation
 
-> Model Context Protocol server with 117 tools across routing, cache, compression, memory, skills, proxy, pool, Radar, MCP client, and context source operations.
+> Model Context Protocol server with 122 tools across routing, cache, compression, memory, skills, proxy, pool, Radar, MCP client, and context source operations.
 >
-> Source of truth: `open-sse/mcp-server/server.ts` computes **117 unique tools** with `countUniqueMcpTools()`: 44 canonical definitions (including the six CCR lifecycle tools, the agent-skills trio, and `omniroute_radar_catalog`), plus memory (3), skills (4), GitHub skills (3), pool (6), gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), MCP client (7), reflection (1), and two RTK-only compression tools.
+> Source of truth: `open-sse/mcp-server/server.ts` computes **122 unique tools** with `countUniqueMcpTools()`: 44 canonical definitions (including the six CCR lifecycle tools, the agent-skills trio, and `omniroute_radar_catalog`), plus memory (3), skills (4), GitHub skills (3), pool (6), gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), MCP client (7), reflection (1), orchestrator (5), and two RTK-only compression tools.
 
 ## Installation
 
@@ -236,6 +236,20 @@ Defined in `open-sse/mcp-server/tools/reflectionTools.ts`. A bounded generate �
 | :------------------ | :-------------------- | :------------------------------------------------------------------ |
 | `omniroute_reflect` | `execute:completions` | Generate an answer, critique it, and revise once if below threshold |
 
+## Orchestrator Tools (5)
+
+Defined in `open-sse/mcp-server/tools/orchestratorTools.ts`. Backed by `src/lib/orchestrator/` (planner + executor) and `src/lib/db/orchestrator.ts` (`orchestrator_plans` / `orchestrator_plan_steps` tables, migration 155). A planner model decomposes a goal into an ordered list of steps — each a plain model completion, a skill call, or an external MCP client tool call — and the executor runs them in order, checkpointing status and output after every step.
+
+Plan creation and execution are **separate tool calls on purpose**: `omniroute_orchestrator_create_plan` never executes anything, so an operator or supervising agent can review the step list (including any skill/`mcp_tool` `actionRef`, which are real capability calls) before authorizing `omniroute_orchestrator_run`. The orchestrator grants no new capability of its own — every step still goes through its target's existing scope enforcement (skills through `skillExecutor`, MCP tools through `execute:mcp_client`); it only sequences and checkpoints calls that were already independently authorized. Re-running a partially-completed plan resumes from the first `pending` step and skips ones already `completed` — free crash recovery, no separate retry mechanism needed.
+
+| Tool                                 | Scopes               | Description                                                                        |
+| :----------------------------------- | :------------------- | :--------------------------------------------------------------------------------- |
+| `omniroute_orchestrator_create_plan` | `write:orchestrator` | Ask a model to decompose a goal into a step list and persist it (does not execute) |
+| `omniroute_orchestrator_run`         | `write:orchestrator` | Execute a plan's pending steps in order; stops at the first failure                |
+| `omniroute_orchestrator_get_plan`    | `read:orchestrator`  | Get a plan and its steps by id                                                     |
+| `omniroute_orchestrator_list_plans`  | `read:orchestrator`  | List recent plans, optionally filtered by API key                                  |
+| `omniroute_orchestrator_cancel_plan` | `write:orchestrator` | Cancel a plan; completed steps are left as-is, remaining steps do not run          |
+
 ## Agent Skill Catalog Tools (3)
 
 Defined in `open-sse/mcp-server/tools/agentSkillTools.ts`. Backed by `src/lib/agentSkills/catalog`. These tools expose the 42-entry Agent Skills documentation catalog to MCP clients and external agents. Scope: `read:catalog`.
@@ -250,7 +264,7 @@ See [AGENT-SKILLS.md](./AGENT-SKILLS.md) for the full catalog and how external a
 
 ## Related Frameworks (v3.8.0)
 
-The MCP tool inventory above (117 unique tools, computed by `countUniqueMcpTools()`) is intentionally
+The MCP tool inventory above (122 unique tools, computed by `countUniqueMcpTools()`) is intentionally
 scoped to runtime routing/cache/compression/memory/skills/proxy/context-source operations. Two adjacent
 frameworks ship alongside the MCP server in v3.8.0 and are documented separately:
 
@@ -331,6 +345,8 @@ MCP tools are authenticated through API key scopes. Scope enforcement is central
 | `read:mcp_client`     | `mcp_client_list_servers`, `mcp_client_list_tools`                                                                |
 | `write:mcp_client`    | `mcp_client_add_server`, `mcp_client_remove_server`, `mcp_client_connect`, `mcp_client_disconnect`                |
 | `execute:mcp_client`  | `mcp_client_call_tool`                                                                                            |
+| `read:orchestrator`   | `orchestrator_get_plan`, `orchestrator_list_plans`                                                                |
+| `write:orchestrator`  | `orchestrator_create_plan`, `orchestrator_run`, `orchestrator_cancel_plan`                                        |
 
 Wildcard scopes are supported: `read:*` grants all read-scopes, `*` grants full access.
 
@@ -395,7 +411,7 @@ MCP tool, prompt, and resource registries can compress descriptions at registrat
 
 Description compression shrinks each tool's metadata; **tool-cardinality reduction** goes one step further by reducing _how many_ tools are announced at all. Advertising fewer tools in the `tools/list` manifest cuts the per-request token cost the client's model pays for the tool catalog ("layer 5" compression). The implementation is a pure, stateless filter in `open-sse/mcp-server/toolCardinality.ts` (`reduceToolManifest`), wired into the registration loop in `createMcpServer()` (`open-sse/mcp-server/server.ts`).
 
-**Opt-in, off by default.** The filter only runs when at least one of two environment variables is set; with neither set, all 117 tools are announced unchanged.
+**Opt-in, off by default.** The filter only runs when at least one of two environment variables is set; with neither set, all 122 tools are announced unchanged.
 
 | Variable         | Mode                                                                                    |
 | :--------------- | :-------------------------------------------------------------------------------------- |
